@@ -1,0 +1,611 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NEBCAM CCTV — Remote Camera</title>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-font-smoothing:antialiased; }
+  :root {
+    --bg:#000; --bg2:#1c1c1e; --bg3:#2c2c2e; --glass:rgba(44,44,46,0.72);
+    --t1:#f5f5f7; --t2:#a1a1a6; --t3:#6e6e73; --acc:#0a84ff; --acc-h:#0071e3;
+    --green:#30d158; --orange:#ff9f0a; --red:#ff453a; --yellow:#ffd60a;
+    --border:rgba(255,255,255,0.08);
+  }
+  body { background:var(--bg); color:var(--t1); font-family:-apple-system,BlinkMacSystemFont,'SF Pro Display','Helvetica Neue',system-ui,sans-serif; min-height:100vh; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:24px; overflow-x:hidden; }
+  body::before { content:''; position:fixed; top:-50%; left:-50%; width:200%; height:200%; background:radial-gradient(circle at 30% 20%,rgba(10,132,255,0.08) 0%,transparent 40%),radial-gradient(circle at 70% 80%,rgba(255,214,10,0.04) 0%,transparent 40%); pointer-events:none; z-index:0; }
+  .nav { position:fixed; top:0; left:0; right:0; height:48px; background:rgba(0,0,0,0.72); backdrop-filter:saturate(180%) blur(20px); -webkit-backdrop-filter:saturate(180%) blur(20px); border-bottom:1px solid var(--border); display:flex; align-items:center; justify-content:center; z-index:100; }
+  .nav-brand { font-size:1.05rem; font-weight:600; letter-spacing:-0.02em; }
+  .nav-brand span { color:var(--acc); }
+
+  /* ── Common ── */
+  .hero-title { font-size:2.2rem; font-weight:700; letter-spacing:-0.03em; background:linear-gradient(135deg,#f5f5f7 0%,#a1a1a6 100%); -webkit-background-clip:text; -webkit-text-fill-color:transparent; background-clip:text; margin-bottom:8px; }
+  .hero-subtitle { color:var(--t2); font-size:1.05rem; margin-bottom:32px; line-height:1.4; }
+  .qr-wrap { display:inline-block; padding:20px; background:#fff; border-radius:16px; box-shadow:0 8px 40px rgba(10,132,255,0.15); margin-bottom:16px; transition:transform .3s ease; }
+  .qr-wrap:hover { transform:translateY(-2px); }
+  .qr-wrap img, .qr-wrap canvas { display:block; border-radius:8px; }
+  .code-box { padding:16px 24px; background:var(--bg3); border:1px solid var(--border); border-radius:16px; margin-bottom:12px; }
+  .code-box .label { font-size:.8rem; color:var(--t3); margin-bottom:6px; text-transform:uppercase; letter-spacing:.05em; }
+  .code-box .code { font-size:1.3rem; color:var(--acc); font-weight:600; letter-spacing:.08em; cursor:pointer; font-family:'SF Mono',ui-monospace,monospace; }
+  .status-pill { display:inline-flex; align-items:center; gap:8px; padding:8px 20px; border-radius:980px; font-size:.85rem; font-weight:500; margin-top:8px; }
+  .status-pill .dot { width:8px; height:8px; border-radius:50%; }
+  .status-waiting { background:rgba(255,159,10,0.12); color:var(--orange); }
+  .status-waiting .dot { background:var(--orange); animation:pulse 1.5s infinite; }
+  .status-connected { background:rgba(48,209,88,0.12); color:var(--green); }
+  .status-connected .dot { background:var(--green); }
+  .status-error { background:rgba(255,69,58,0.12); color:var(--red); }
+  .status-error .dot { background:var(--red); }
+  @keyframes pulse { 0%,100%{opacity:1;} 50%{opacity:.3;} }
+  @keyframes fadeInUp { from{opacity:0;transform:translateY(20px);} to{opacity:1;transform:translateY(0);} }
+  @keyframes scaleIn { from{opacity:0;transform:scale(.95);} to{opacity:1;transform:scale(1);} }
+  .copy-hint { font-size:.78rem; color:var(--t3); margin-top:6px; }
+  .spinner { display:inline-block; width:16px; height:16px; border:2px solid rgba(255,255,255,0.2); border-top-color:var(--acc); border-radius:50%; animation:spin .8s linear infinite; }
+  @keyframes spin { to{transform:rotate(360deg);} }
+  .qr-placeholder { padding:108px 80px; color:var(--t3); font-size:.85rem; display:flex; flex-direction:column; align-items:center; gap:12px; }
+  .footer { margin-top:32px; color:var(--t3); font-size:.75rem; text-align:center; z-index:1; line-height:1.6; }
+  .warning-box { margin-top:16px; padding:14px 18px; background:rgba(255,159,10,0.08); border:1px solid rgba(255,159,10,0.2); border-radius:16px; font-size:.82rem; color:var(--orange); line-height:1.5; }
+  .warning-box a { color:var(--acc); text-decoration:none; }
+
+  /* ── Viewer (Desktop) ── */
+  .viewer-card { text-align:center; max-width:420px; width:100%; z-index:1; animation:fadeInUp .6s ease; }
+
+  /* ── Connection Toggle ── */
+  .conn-toggle { display:flex; gap:8px; margin-bottom:20px; justify-content:center; }
+  .conn-tab { padding:8px 20px; border-radius:980px; font-size:.85rem; font-weight:600; cursor:pointer; border:1px solid var(--border); background:var(--bg3); color:var(--t2); transition:all .2s; font-family:inherit; }
+  .conn-tab.active { background:var(--acc); color:#fff; border-color:var(--acc); }
+  .conn-panel { display:none; }
+  .conn-panel.active { display:block; animation:fadeInUp .3s ease; }
+
+  /* ── Manual Code Input ── */
+  .manual-box { padding:24px; background:var(--bg2); border:1px solid var(--border); border-radius:20px; }
+  .manual-box .label { font-size:.85rem; color:var(--t2); margin-bottom:12px; }
+  .code-input { width:100%; padding:16px 20px; font-size:1.3rem; text-align:center; background:var(--bg3); border:2px solid var(--border); border-radius:16px; color:var(--acc); font-family:'SF Mono',ui-monospace,monospace; letter-spacing:.15em; outline:none; transition:border-color .2s,box-shadow .2s; text-transform:uppercase; font-weight:600; }
+  .code-input:focus { border-color:var(--acc); box-shadow:0 0 0 4px rgba(10,132,255,0.1); }
+  .code-input::placeholder { color:var(--t3); letter-spacing:.1em; }
+  .manual-box .btn { margin-top:16px; }
+  .btn { padding:16px 36px; font-size:1.05rem; border:none; border-radius:980px; cursor:pointer; font-weight:600; transition:all .2s ease; width:100%; font-family:inherit; letter-spacing:-0.01em; }
+  .btn-primary { background:var(--acc); color:#fff; box-shadow:0 4px 12px rgba(10,132,255,0.3); }
+  .btn-primary:hover { background:var(--acc-h); transform:scale(1.02); }
+  .btn-primary:active { transform:scale(.98); }
+  .btn-danger { background:var(--red); color:#fff; box-shadow:0 4px 12px rgba(255,69,58,0.3); }
+  .btn-danger:hover { transform:scale(1.02); }
+
+  /* ── Desktop Full-Screen Video ── */
+  .cctv-container { width:95%; max-width:1100px; z-index:1; animation:scaleIn .4s ease; }
+  .cctv-video-wrap { position:relative; width:100%; border-radius:24px; overflow:hidden; box-shadow:0 20px 60px rgba(0,0,0,0.5); background:#000; }
+  .cctv-video-wrap video { width:100%; display:block; background:#000; }
+
+  /* ── Controls ── */
+  .controls-panel { margin-top:20px; display:flex; gap:12px; justify-content:center; flex-wrap:wrap; }
+  .ctrl-btn { padding:14px 24px; border:1px solid var(--border); background:var(--bg3); color:var(--t1); border-radius:980px; cursor:pointer; font-weight:600; font-size:.9rem; transition:all .2s; font-family:inherit; display:inline-flex; align-items:center; gap:8px; }
+  .ctrl-btn:hover { background:var(--bg2); border-color:var(--acc); transform:translateY(-1px); }
+  .ctrl-btn:active { transform:scale(.97); }
+  .ctrl-btn.active { background:var(--acc); color:#fff; border-color:var(--acc); }
+  .ctrl-btn.flash-active { background:var(--yellow); color:#000; border-color:var(--yellow); }
+  .ctrl-btn svg { flex-shrink:0; }
+  .ctrl-divider { width:1px; height:24px; background:var(--border); align-self:center; }
+  .quality-row { margin-top:12px; display:flex; gap:8px; justify-content:center; flex-wrap:wrap; }
+  .q-btn { padding:8px 16px; border:1px solid var(--border); background:transparent; color:var(--t2); border-radius:980px; cursor:pointer; font-size:.8rem; transition:all .2s; font-family:inherit; }
+  .q-btn:hover { border-color:var(--acc); color:var(--t1); }
+  .q-btn.active { background:var(--acc); color:#fff; border-color:var(--acc); }
+  .snapshot-row { margin-top:16px; text-align:center; }
+  .btn-small { width:auto; padding:10px 28px; font-size:.9rem; }
+  .snapshot-gallery { margin-top:16px; display:flex; gap:8px; flex-wrap:wrap; justify-content:center; }
+  .snapshot-gallery img { width:120px; height:80px; object-fit:cover; border-radius:8px; border:1px solid var(--border); cursor:pointer; transition:transform .2s; }
+  .snapshot-gallery img:hover { transform:scale(1.05); }
+
+  /* ── Phone ── */
+  .phone-card { text-align:center; max-width:380px; width:100%; z-index:1; animation:fadeInUp .6s ease; }
+  .phone-card .hero-title { font-size:1.8rem; }
+  .phone-card .hero-subtitle { font-size:.95rem; margin-bottom:20px; }
+  .phone-preview { margin-top:16px; width:100%; border-radius:16px; overflow:hidden; border:1px solid var(--border); }
+  .phone-preview video { width:100%; display:block; }
+  .phone-status-info { margin-top:16px; color:var(--t3); font-size:.8rem; line-height:1.6; }
+  .phone-standby { padding:60px 20px; }
+  .phone-standby .icon { font-size:2rem; margin-bottom:12px; }
+  .phone-standby .msg { color:var(--t2); font-size:.9rem; }
+  .phone-standby .sub { color:var(--t3); font-size:.78rem; margin-top:8px; }
+
+  /* ── Phone Manual Code Entry ── */
+  .phone-manual-box { padding:24px; background:var(--bg2); border:1px solid var(--border); border-radius:20px; margin-bottom:20px; }
+  .phone-manual-box .label { font-size:.85rem; color:var(--t2); margin-bottom:12px; }
+</style>
+</head>
+<body>
+<nav class="nav"><div class="nav-brand">NEB<span>CAM CCTV</span></div></nav>
+
+<!-- ═══ VIEWER (Desktop) ═══ -->
+<div id="viewer" class="viewer-card">
+  <h1 class="hero-title">NEBCAM CCTV</h1>
+  <p class="hero-subtitle">Purane phone ko CCTV banao<br>QR scan ya code daal ke connect karo</p>
+
+  <!-- Connection Toggle -->
+  <div class="conn-toggle">
+    <button class="conn-tab active" id="qrTab" onclick="switchConnTab('qr')">📱 QR Scan</button>
+    <button class="conn-tab" id="codeTab" onclick="switchConnTab('code')">⌨️ Code Enter</button>
+  </div>
+
+  <!-- QR Panel -->
+  <div class="conn-panel active" id="qrPanel">
+    <div class="qr-wrap" id="qrBox"><div class="qr-placeholder"><div class="spinner"></div><span>Connecting...</span></div></div>
+    <div class="code-box" id="codeBox" style="display:none;">
+      <div class="label">Connection Code</div>
+      <div class="code" id="peerCode" onclick="copyCode()">—</div>
+    </div>
+    <div class="copy-hint" id="copyHint"></div>
+  </div>
+
+  <!-- Manual Code Panel -->
+  <div class="conn-panel" id="codePanel">
+    <div class="manual-box">
+      <div class="label">Phone pe jo code dikhega woh yahan daalein:</div>
+      <input type="text" class="code-input" id="manualCodeInput" placeholder="ENTER CODE" maxlength="36" autocomplete="off" spellcheck="false" />
+      <button class="btn btn-primary" onclick="connectManual()">Connect</button>
+    </div>
+  </div>
+
+  <div class="status-pill status-waiting" id="viewerStatus"><span class="dot"></span><span>Signaling server se connect ho raha hai...</span></div>
+  <div id="fileWarning"></div>
+</div>
+
+<!-- ═══ CCTV View (Desktop) ═══ -->
+<div id="cctvContainer" class="cctv-container" style="display:none;">
+  <div class="cctv-video-wrap">
+    <video id="remoteVideo" autoplay playsinline></video>
+  </div>
+
+  <div class="controls-panel">
+    <button class="ctrl-btn active" id="rearBtn" onclick="sendCommand('camera', 'environment')">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+      Rear
+    </button>
+    <button class="ctrl-btn" id="frontBtn" onclick="sendCommand('camera', 'user')">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+      Front
+    </button>
+    <div class="ctrl-divider"></div>
+    <button class="ctrl-btn" id="flashBtn" onclick="toggleFlash()">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+      Flash
+    </button>
+    <button class="ctrl-btn" id="snapBtn" onclick="takeSnapshot()">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="12" cy="13" r="4"/></svg>
+      Snap
+    </button>
+  </div>
+
+  <div class="quality-row">
+    <button class="q-btn" onclick="sendCommand('quality', 'low')">720p</button>
+    <button class="q-btn active" onclick="sendCommand('quality', 'medium')">1080p</button>
+    <button class="q-btn" onclick="sendCommand('quality', 'high')">4K</button>
+  </div>
+
+  <div class="snapshot-gallery" id="snapshotGallery"></div>
+
+  <div class="snapshot-row">
+    <button class="btn btn-danger btn-small" onclick="location.reload()">Disconnect</button>
+  </div>
+</div>
+
+<!-- ═══ BROADCASTER (Phone — Camera Unit) ═══ -->
+<div id="broadcaster" class="phone-card" style="display:none;">
+  <h1 class="hero-title">NEBCAM</h1>
+  <p class="hero-subtitle">Camera Unit — PC se control hota hai</p>
+  <div class="status-pill status-waiting" id="phoneStatus"><span class="dot"></span><span>Connecting to PC...</span></div>
+
+  <div id="phoneStandby" class="phone-standby">
+    <div class="icon">📷</div>
+    <div class="msg">PC se camera control aane ka intezar hai...</div>
+    <div class="sub">Phone yahan rakho, camera PC se automatically on hoga</div>
+  </div>
+
+  <div class="phone-preview" id="previewBox" style="display:none;">
+    <video id="previewVideo" autoplay playsinline muted></video>
+  </div>
+
+  <div class="phone-status-info" id="phoneInfo">
+    Phone ko PC ke saath connect kiya jaayega<br>
+    Camera control bilkul PC se hoga
+  </div>
+</div>
+
+<div class="footer">NEBCAM CCTV &middot; WebRTC P2P via PeerJS &middot; Camera feed direct phone&rarr;PC<br>PC controls camera remotely &middot; No server stores your video</div>
+
+<script>
+const params = new URLSearchParams(location.search);
+const targetPeerId = params.get('peer');
+let peer, conn, currentCall;
+let currentStream;
+let currentFacing = 'environment';
+let flashOn = false;
+let currentQuality = 'medium';
+let wakeLock = null;
+
+if (location.protocol === 'file:') {
+  document.getElementById('fileWarning').innerHTML =
+    '<div class="warning-box">⚠️ Yeh file directly open ki gayi hai (file://). QR code kaam nahi karega. ' +
+    'Is file ko kisi free host pe upload karein (jaise <a href="https://app.netlify.com/drop" target="_blank">Netlify Drop</a> ya GitHub Pages).</div>';
+}
+
+// ═══ Connection Tab Switcher (Desktop) ═══
+window.switchConnTab = function(tab) {
+  document.querySelectorAll('.conn-tab').forEach(t => t.classList.remove('active'));
+  document.querySelectorAll('.conn-panel').forEach(p => p.classList.remove('active'));
+  if (tab === 'qr') {
+    document.getElementById('qrTab').classList.add('active');
+    document.getElementById('qrPanel').classList.add('active');
+  } else {
+    document.getElementById('codeTab').classList.add('active');
+    document.getElementById('codePanel').classList.add('active');
+    document.getElementById('manualCodeInput').focus();
+  }
+};
+
+// ═══ Manual Connect (Desktop) ═══
+window.connectManual = function() {
+  const code = document.getElementById('manualCodeInput').value.trim();
+  if (!code) {
+    document.getElementById('viewerStatus').innerHTML = '<span class="dot"></span><span>Code daalein!</span>';
+    document.getElementById('viewerStatus').className = 'status-pill status-error';
+    return;
+  }
+  // Redirect to URL with peer ID
+  window.location.href = location.origin + location.pathname + '?peer=' + encodeURIComponent(code);
+};
+
+// ═══════════════════════════════════════════════════
+//  VIEWER MODE (Desktop — Control Center)
+// ═══════════════════════════════════════════════════
+if (!targetPeerId) {
+  document.getElementById('broadcaster').style.display = 'none';
+  peer = new Peer();
+
+  peer.on('open', (id) => {
+    const broadcasterUrl = location.origin + location.pathname + '?peer=' + id;
+    document.getElementById('qrBox').innerHTML = '';
+    new QRCode(document.getElementById('qrBox'), { text: broadcasterUrl, width: 240, height: 240, colorDark: '#000', colorLight: '#fff', correctLevel: QRCode.CorrectLevel.M });
+    document.getElementById('codeBox').style.display = 'block';
+    document.getElementById('peerCode').textContent = id;
+    document.getElementById('viewerStatus').innerHTML = '<span class="dot"></span><span>Phone ka intezar hai... QR scan karein ya code bata dein</span>';
+    document.getElementById('viewerStatus').className = 'status-pill status-waiting';
+  });
+
+  // Phone connects via data connection (for commands)
+  peer.on('connection', (c) => {
+    conn = c;
+    console.log('Phone connected via data channel');
+
+    c.on('open', () => {
+      console.log('Data channel open');
+      sendCommand('camera', 'environment');
+      sendCommand('quality', 'medium');
+    });
+
+    c.on('data', (data) => {
+      if (data.type === 'camera-ready') {
+        document.getElementById('viewerStatus').innerHTML = '<span class="dot"></span><span>Camera starting...</span>';
+      } else if (data.type === 'camera-info') {
+        if (data.flashlightSupported) {
+          document.getElementById('flashBtn').style.opacity = '1';
+          document.getElementById('flashBtn').style.cursor = 'pointer';
+        } else {
+          document.getElementById('flashBtn').style.opacity = '0.4';
+          document.getElementById('flashBtn').style.cursor = 'not-allowed';
+        }
+      } else if (data.type === 'flashlight-status') {
+        flashOn = data.on;
+        const btn = document.getElementById('flashBtn');
+        if (flashOn) btn.classList.add('flash-active');
+        else btn.classList.remove('flash-active');
+      } else if (data.type === 'snapshot') {
+        showSnapshot(data.dataUrl);
+      } else if (data.type === 'error') {
+        console.error('Phone error:', data.message);
+      }
+    });
+
+    c.on('close', () => location.reload());
+  });
+
+  // Receive video call from phone
+  peer.on('call', (call) => {
+    currentCall = call;
+    call.answer();
+
+    call.on('stream', (remoteStream) => {
+      document.getElementById('remoteVideo').srcObject = remoteStream;
+      document.getElementById('viewer').style.display = 'none';
+      document.getElementById('cctvContainer').style.display = 'block';
+      console.log('Got remote video stream!');
+    });
+
+    call.on('close', () => location.reload());
+  });
+
+  peer.on('error', (err) => {
+    console.error('Peer error:', err);
+    const s = document.getElementById('viewerStatus');
+    if (err.type === 'network' || err.type === 'server-error') { s.innerHTML = '<span class="dot"></span><span>Reconnecting...</span>'; setTimeout(() => location.reload(), 3000); }
+    else if (err.type === 'peer-unavailable') { s.innerHTML = '<span class="dot"></span><span>Sahi code daalein. Phone pe jo code hai woh check karein.</span>'; }
+    else { s.innerHTML = '<span class="dot"></span><span>Error: ' + err.type + '</span>'; }
+    s.className = 'status-pill status-error';
+  });
+
+  peer.on('disconnected', () => peer.reconnect());
+
+  // ── Send command to phone ──
+  window.sendCommand = function(action, value) {
+    if (conn && conn.open) {
+      conn.send({ type: 'command', action: action, value: value });
+    }
+    if (action === 'camera') {
+      document.getElementById('rearBtn').classList.toggle('active', value === 'environment');
+      document.getElementById('frontBtn').classList.toggle('active', value === 'user');
+    }
+    if (action === 'quality') {
+      document.querySelectorAll('.q-btn').forEach(btn => btn.classList.remove('active'));
+      const qBtns = document.querySelectorAll('.q-btn');
+      if (value === 'low') qBtns[0].classList.add('active');
+      else if (value === 'medium') qBtns[1].classList.add('active');
+      else if (value === 'high') qBtns[2].classList.add('active');
+    }
+  };
+
+  window.toggleFlash = function() {
+    if (conn && conn.open) {
+      flashOn = !flashOn;
+      conn.send({ type: 'command', action: 'flashlight', value: flashOn });
+      const btn = document.getElementById('flashBtn');
+      if (flashOn) btn.classList.add('flash-active');
+      else btn.classList.remove('flash-active');
+    }
+  };
+
+  window.takeSnapshot = function() {
+    if (conn && conn.open) {
+      conn.send({ type: 'command', action: 'snapshot', value: true });
+    }
+  };
+
+  function showSnapshot(dataUrl) {
+    const gallery = document.getElementById('snapshotGallery');
+    const img = document.createElement('img');
+    img.src = dataUrl;
+    img.onclick = () => window.open(dataUrl, '_blank');
+    gallery.appendChild(img);
+  }
+
+  // Enter key on manual code input
+  document.getElementById('manualCodeInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') connectManual();
+  });
+
+// ═══════════════════════════════════════════════════
+//  BROADCASTER MODE (Phone — Camera Unit)
+// ═══════════════════════════════════════════════════
+} else {
+  document.getElementById('viewer').style.display = 'none';
+  document.getElementById('broadcaster').style.display = 'block';
+  peer = new Peer();
+
+  peer.on('open', () => {
+    document.getElementById('phoneStatus').innerHTML = '<span class="dot"></span><span>PC se connecting...</span>';
+    document.getElementById('phoneStatus').className = 'status-pill status-waiting';
+
+    conn = peer.connect(targetPeerId, { reliable: true });
+
+    conn.on('open', () => {
+      console.log('Connected to PC');
+      document.getElementById('phoneStatus').innerHTML = '<span class="dot"></span><span>Connected! PC se control hoga</span>';
+      document.getElementById('phoneStatus').className = 'status-pill status-connected';
+      // Request wake lock immediately to keep screen on
+      requestWakeLock();
+    });
+
+    conn.on('data', async (data) => {
+      if (data.type === 'command') {
+        console.log('Received command:', data.action, data.value);
+        await handleCommand(data.action, data.value);
+      }
+    });
+
+    conn.on('close', () => {
+      document.getElementById('phoneStatus').innerHTML = '<span class="dot"></span><span>PC disconnect ho gaya</span>';
+      document.getElementById('phoneStatus').className = 'status-pill status-error';
+      if (currentStream) {
+        currentStream.getTracks().forEach(t => t.stop());
+        currentStream = null;
+      }
+      releaseWakeLock();
+    });
+  });
+
+  // ── Wake Lock: Keep screen on so camera doesn't stop ──
+  async function requestWakeLock() {
+    try {
+      if ('wakeLock' in navigator) {
+        wakeLock = await navigator.wakeLock.request('screen');
+        console.log('Wake Lock acquired — screen will stay on');
+
+        // Wake Lock is released when tab is hidden. Re-acquire when visible again.
+        document.addEventListener('visibilitychange', async () => {
+          if (wakeLock !== null && document.visibilityState === 'visible') {
+            try {
+              wakeLock = await navigator.wakeLock.request('screen');
+              console.log('Wake Lock re-acquired');
+            } catch (err) {
+              console.error('Wake Lock re-acquire failed:', err);
+            }
+          }
+        });
+      }
+    } catch (err) {
+      console.error('Wake Lock error:', err);
+    }
+  }
+
+  function releaseWakeLock() {
+    if (wakeLock !== null) {
+      wakeLock.release().then(() => {
+        wakeLock = null;
+        console.log('Wake Lock released');
+      });
+    }
+  }
+
+  // ── Keep camera alive: re-acquire stream if it gets interrupted ──
+  function keepCameraAlive() {
+    if (!currentStream) return;
+    const track = currentStream.getVideoTracks()[0];
+    if (track && track.readyState === 'ended') {
+      console.log('Camera track ended, restarting...');
+      startCamera(currentFacing);
+    }
+  }
+  // Check every 5 seconds if camera is still alive
+  setInterval(keepCameraAlive, 5000);
+
+  // ── Handle commands from PC ──
+  async function handleCommand(action, value) {
+    try {
+      if (action === 'camera') {
+        currentFacing = value;
+        await startCamera(value);
+      } else if (action === 'flashlight') {
+        await toggleFlashlight(value);
+      } else if (action === 'quality') {
+        await setQuality(value);
+      } else if (action === 'snapshot') {
+        takeSnapshot();
+      }
+    } catch (err) {
+      console.error('Command error:', err);
+      if (conn && conn.open) {
+        conn.send({ type: 'error', message: err.message });
+      }
+    }
+  }
+
+  // ── Start camera and call PC ──
+  async function startCamera(facing) {
+    if (currentStream) {
+      currentStream.getTracks().forEach(t => t.stop());
+    }
+
+    const constraints = getConstraints(facing, currentQuality);
+    currentStream = await navigator.mediaDevices.getUserMedia(constraints);
+
+    document.getElementById('previewVideo').srcObject = currentStream;
+    document.getElementById('previewBox').style.display = 'block';
+    document.getElementById('phoneStandby').style.display = 'none';
+
+    // Call PC with video stream
+    currentCall = peer.call(targetPeerId, currentStream);
+
+    // Send camera info to PC
+    const track = currentStream.getVideoTracks()[0];
+    const settings = track.getSettings();
+    const resolution = settings.width + ' x ' + settings.height;
+    const capabilities = track.getCapabilities ? track.getCapabilities() : {};
+    const flashlightSupported = capabilities.torch !== undefined;
+
+    if (conn && conn.open) {
+      conn.send({ type: 'camera-ready' });
+      conn.send({ type: 'camera-info', flashlightSupported: flashlightSupported, resolution: resolution });
+    }
+
+    document.getElementById('phoneInfo').innerHTML =
+      'Camera: ' + (facing === 'environment' ? 'Rear' : 'Front') + '<br>' +
+      'Resolution: ' + resolution + '<br>' +
+      'Flashlight: ' + (flashlightSupported ? 'Supported' : 'Not supported') + '<br>' +
+      'Control: PC se ho raha hai';
+
+    document.getElementById('phoneStatus').innerHTML = '<span class="dot"></span><span>Camera LIVE — PC pe streaming</span>';
+    document.getElementById('phoneStatus').className = 'status-pill status-connected';
+  }
+
+  function getConstraints(facing, quality) {
+    const qualityMap = {
+      low: { width: { ideal: 1280 }, height: { ideal: 720 } },
+      medium: { width: { ideal: 1920 }, height: { ideal: 1080 } },
+      high: { width: { ideal: 3840 }, height: { ideal: 2160 } }
+    };
+    return {
+      video: {
+        facingMode: facing,
+        frameRate: { ideal: 30 },
+        ...qualityMap[quality]
+      },
+      audio: false
+    };
+  }
+
+  async function setQuality(quality) {
+    currentQuality = quality;
+    if (!currentStream) return;
+
+    const constraints = getConstraints(currentFacing, quality);
+    currentStream.getTracks().forEach(t => t.stop());
+    currentStream = await navigator.mediaDevices.getUserMedia(constraints);
+    document.getElementById('previewVideo').srcObject = currentStream;
+    peer.call(targetPeerId, currentStream);
+  }
+
+  async function toggleFlashlight(on) {
+    if (!currentStream) return;
+    const track = currentStream.getVideoTracks()[0];
+    const capabilities = track.getCapabilities ? track.getCapabilities() : {};
+
+    if (capabilities.torch !== undefined) {
+      try {
+        await track.applyConstraints({ advanced: [{ torch: on }] });
+        flashOn = on;
+        if (conn && conn.open) {
+          conn.send({ type: 'flashlight-status', on: on });
+        }
+      } catch (err) {
+        if (conn && conn.open) {
+          conn.send({ type: 'error', message: 'Flashlight not supported' });
+        }
+      }
+    } else {
+      if (conn && conn.open) {
+        conn.send({ type: 'error', message: 'Flashlight not supported on this device' });
+      }
+    }
+  }
+
+  function takeSnapshot() {
+    const video = document.getElementById('previewVideo');
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(video, 0, 0);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+    if (conn && conn.open) {
+      conn.send({ type: 'snapshot', dataUrl: dataUrl });
+    }
+  }
+
+  peer.on('error', (err) => {
+    console.error('Peer error:', err);
+    const s = document.getElementById('phoneStatus');
+    if (err.type === 'peer-unavailable') { s.innerHTML = '<span class="dot"></span><span>PC connect nahi mila. QR dobara scan karein</span>'; }
+    else { s.innerHTML = '<span class="dot"></span><span>Error: ' + err.type + '</span>'; }
+    s.className = 'status-pill status-error';
+  });
+}
+
+function copyCode() {
+  navigator.clipboard.writeText(document.getElementById('peerCode').textContent).then(() => {
+    document.getElementById('copyHint').textContent = '✓ Code copied!';
+    setTimeout(() => document.getElementById('copyHint').textContent = '', 1500);
+  });
+}
+window.copyCode = copyCode;
+</script>
+</body>
+</html>
